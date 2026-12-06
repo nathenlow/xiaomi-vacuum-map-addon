@@ -37,7 +37,7 @@
 
   /* tabs */
   .tabs { margin: 14px 16px 0; background: var(--pill); border-radius: 999px; height: 46px; display: grid;
-          grid-template-columns: repeat(4, 1fr); align-items: center; flex: none; }
+          grid-template-columns: repeat(3, 1fr); align-items: center; flex: none; }
   .tabs button { height: 100%; color: var(--gray); font-size: 16px; }
   .tabs button.on { color: var(--text); font-weight: 700; }
 
@@ -317,7 +317,7 @@ async function viewMain() {
   const back = app.info.devices.length > 1
     ? h("button", { class: "icon-btn", onclick: () => { location.hash = ""; } }, icon(ICON.back)) : h("span");
   const dots = h("button", { class: "icon-btn", onclick: e => { e.stopPropagation(); toggleMenu(); } }, icon(ICON.dots));
-  ui.tabs = h("div", { class: "tabs" }, [["partition", "Partition"], ["whole", "Whole map"], ["area", "Area"], ["point", "Point"]]
+  ui.tabs = h("div", { class: "tabs" }, [["partition", "Partition"], ["whole", "Whole map"], ["area", "Area"]]
     .map(([k, t]) => h("button", { "data-tab": k, onclick: () => setTab(k) }, t)));
   ui.stage = h("div", { class: "stage" });
   ui.empty = h("div", { class: "empty" }, "Loading the saved map…");
@@ -366,9 +366,6 @@ function closeMenu() { if (app.ui && app.ui.menu) { app.ui.menu.remove(); app.ui
 function setTab(k) {
   app.tab = k;
   app.ui.tabs.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === k));
-  const n = app.ui.notice;
-  n.hidden = k !== "point";
-  n.textContent = "Go-to-point cleaning needs the vacuum's exact command format, which isn't set up yet.";
   app.ui.addBtn.hidden = k !== "area";
   if (k === "area" && !app.areas.length) addArea();
   drawOverlay(); updateStart();
@@ -513,7 +510,7 @@ function updateStart() {
   ui.startIcon.replaceChildren(icon(icPause));
   ui.startLabel.textContent = CLEANING(s) ? "Pause" : PAUSED(s) ? "Continue" : "Start cleaning";
   const needsPick = app.tab === "partition" && !CLEANING(s) && !PAUSED(s) && app.selected.size === 0;
-  ui.start.disabled = !app.state || needsPick || (app.tab === "point" && !CLEANING(s) && !PAUSED(s)) || (app.tab === "area" && !CLEANING(s) && !PAUSED(s) && !app.areas.length);
+  ui.start.disabled = !app.state || needsPick || (app.tab === "area" && !CLEANING(s) && !PAUSED(s) && !app.areas.length);
 }
 
 async function runCommand(name, args) {

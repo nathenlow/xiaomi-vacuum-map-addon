@@ -45,11 +45,18 @@
   .stage-wrap { position: relative; flex: 1; min-height: 0; margin-top: 6px; }
   .stage { position: absolute; inset: 0; }
   .stage img, .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .stage img { object-fit: contain; image-rendering: pixelated; }
+  .stage img { object-fit: contain;  }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--gray);
            padding: 30px; }
   .notice { position: absolute; left: 16px; right: 16px; top: 8px; background: var(--white); border-radius: 12px;
             padding: 10px 14px; font-size: 14px; color: var(--sub); box-shadow: 0 2px 10px rgba(0,0,0,.08); z-index: 5; }
+  .sync { position: absolute; left: 12px; top: 8px; z-index: 7; background: rgba(255,255,255,.94); border-radius: 999px; padding: 6px 12px 6px 10px;
+          font-size: 13px; color: var(--sub); display: flex; align-items: center; gap: 8px; box-shadow: 0 1px 6px rgba(0,0,0,.12); max-width: calc(100% - 24px); }
+  .sync.err { color: var(--red); cursor: pointer; }
+  .sync .dotk { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); flex: none; }
+  .sync.err .dotk { background: var(--red); }
+  .sync .spin { width: 13px; height: 13px; border: 2px solid #d5d5d5; border-top-color: var(--navy); border-radius: 50%; animation: sp .8s linear infinite; flex: none; }
+  @keyframes sp { to { transform: rotate(360deg); } }
   .tools { position: absolute; display: grid; gap: 14px; z-index: 6; }
   .tools.left { left: 10px; bottom: 12px; }
   .tools.right { right: 10px; bottom: 12px; }
@@ -307,7 +314,7 @@ function viewSignin() {
 /* ============================== main screen ============================== */
 async function viewMain() {
   const did = app.did, ui = app.ui = {};
-  app.setup = null; app.state = null; app.caps = null; app.selected = new Set(); app.areas = [];
+  app.setup = null; app.state = null; app.caps = null; app.selected = new Set(); app.areas = []; app.mask = null; app.tintKey = null;
   const dev = app.info.devices.find(d => d.did === did);
   if (!dev) { location.hash = ""; return; }
 
@@ -322,6 +329,7 @@ async function viewMain() {
   ui.stage = h("div", { class: "stage" });
   ui.empty = h("div", { class: "empty" }, "Loading the saved map…");
   ui.notice = h("div", { class: "notice", hidden: true });
+  ui.sync = h("div", { class: "sync", hidden: true, onclick: () => { if (ui.sync.classList.contains("err")) refreshMap(true); } });
   const tool = (ic, label, fn, id) => h("button", { class: "tool", onclick: fn, id }, h("span", { class: "sq" }, icon(ic)), label);
   ui.dustBtn = tool(ICON.dust, "Collect dust", () => runCommand("dust"));
   ui.mapBtn = tool(ICON.pin, "Map", () => refreshMap(true));
@@ -340,13 +348,14 @@ async function viewMain() {
   $root.replaceChildren(
     h("div", { class: "bar" }, back, h("div", {}, ui.title, ui.sub), dots),
     ui.tabs,
-    h("div", { class: "stage-wrap" }, ui.stage, ui.empty, ui.notice,
+    h("div", { class: "stage-wrap" }, ui.stage, ui.empty, ui.notice, ui.sync,
       h("div", { class: "tools left" }, ui.dustBtn, ui.mapBtn), h("div", { class: "tools right" }, ui.addBtn, ui.modeBtn)),
     h("div", { class: "bottom" }, ui.dock, h("div", { class: "stats" }, s1, s2, s3), ui.start));
   document.addEventListener("click", closeMenu);
   setTab(app.tab);
 
   // 1. saved map first  2. live state  3. current map from the cloud in the background
+  setSync("busy", "Updating the map…");
   loadSetup().then(() => refreshMap(false));
   pollState(); every(3000, pollState);
   api.get(`d/${did}/caps`).then(c => { if (!c.error) app.caps = c; });
@@ -371,6 +380,56 @@ function setTab(k) {
   drawOverlay(); updateStart();
 }
 
+let syncTimer = null;
+function setSync(kind, text) {
+  const el = app.ui.sync; if (!el) return;
+  clearTimeout(syncTimer);
+  if (!kind) { el.hidden = true; return; }
+  el.className = "sync" + (kind === "err" ? " err" : ""); el.hidden = false;
+  el.replaceChildren(h("span", { class: kind === "busy" ? "spin" : "dotk" }), text);
+  if (kind === "ok") syncTimer = setTimeout(() => { el.hidden = true; }, 3000);
+}
+function ago(t) {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+  return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago";
+}
+function loadMask(v) {
+  const did = app.did, img = new Image();
+  img.onload = () => {
+    if (did !== app.did) return;
+    const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data, ids = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < ids.length; i++) ids[i] = d[i * 4];
+    app.mask = { w: c.width, h: c.height, ids, v }; app.tintKey = null; drawOverlay();
+  };
+  img.onerror = () => { app.mask = null; };
+  img.src = `api/d/${did}/rooms.png?v=${v}`;
+}
+function roomAt(x, y, tf) {
+  const s = app.setup, m = app.mask;
+  if (m) {
+    const px = Math.round(x), py = Math.round(y), valid = id => id && s.rooms.some(r => r.id === id);
+    for (let rad = 0; rad <= 14; rad++) {
+      let best = 0;
+      for (let dy = -rad; dy <= rad && !best; dy++) for (let dx = -rad; dx <= rad; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+        const X = px + dx, Y = py + dy; if (X < 0 || Y < 0 || X >= m.w || Y >= m.h) continue;
+        const id = m.ids[Y * m.w + X]; if (valid(id)) { best = id; break; }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+  let hit = null, area = Infinity;     // no mask (other models): the smallest room box that holds the point
+  for (const r of s.rooms) {
+    if (r.x0 == null) continue;
+    const [ax, ay] = tf(r.x0, r.y0), [bx, by] = tf(r.x1, r.y1), w = Math.abs(bx - ax), hh = Math.abs(by - ay);
+    if (x >= Math.min(ax, bx) && x <= Math.max(ax, bx) && y >= Math.min(ay, by) && y <= Math.max(ay, by) && w * hh < area) { hit = r.id; area = w * hh; }
+  }
+  return hit;
+}
+
 async function loadSetup() {
   app.setup = await api.get(`d/${app.did}/setup`);
   const s = app.setup, ui = app.ui;
@@ -380,19 +439,24 @@ async function loadSetup() {
   const src = `api/d/${app.did}/map.png?v=${s.fetched_at || 0}`;
   let img = ui.stage.querySelector("img");
   if (!img) { img = h("img", { alt: "Map" }); ui.stage.prepend(img); }
-  if (img.getAttribute("src") !== src) { img.onload = drawOverlay; img.src = src; }
+  if (img.getAttribute("src") !== src) { img.onload = drawOverlay; img.src = src; loadMask(s.fetched_at || 0); }
   drawOverlay();
 }
 
 async function refreshMap(userAsked) {
-  const did = app.did;
-  const st = await api.post(`d/${did}/refresh`);
+  const did = app.did, have = app.setup && !app.setup.empty;
+  setSync("busy", have ? `Showing the saved map (${ago(app.setup.fetched_at)}) · updating…` : "Fetching the map…");
+  await api.post(`d/${did}/refresh`);
   const wait = async () => {
     const r = await api.get(`d/${did}/status`);
     if (did !== app.did) return;
     if (r.state === "fetching") return setTimeout(wait, 1500);
-    if (r.state === "done") await loadSetup();
-    else if (r.state === "error" && (userAsked || !app.setup || app.setup.empty)) toast(r.message);
+    if (r.state === "done") { await loadSetup(); setSync("ok", "Map updated"); }
+    else if (r.state === "error") {
+      setSync("err", (have ? "Couldn't update the map. Tap to retry." : "Couldn't fetch the map. Tap to retry."));
+      if (userAsked) toast(r.message);
+      if (!have) { app.ui.empty.hidden = false; app.ui.empty.textContent = r.message; }
+    } else setSync("");
   };
   wait();
 }
@@ -424,10 +488,21 @@ function drawOverlay() {
   svg.replaceChildren();
   const tf = transformer(s.calibration_points);
   const state = app.state && app.state.known, active = state && CLEANING(state.status);
+  if (!svg._hooked) {
+    svg._hooked = true;
+    svg.addEventListener("click", e => {
+      if (app.tab !== "partition" || !app.setup || app.setup.empty) return;
+      const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+      const q = p.matrixTransform(svg.getScreenCTM().inverse()), id = roomAt(q.x, q.y, transformer(app.setup.calibration_points));
+      if (id == null) return;
+      app.selected.has(id) ? app.selected.delete(id) : app.selected.add(id); drawOverlay(); updateStart();
+    });
+  }
+  if (app.mask) tint(svg, active ? s.current_room : null);
   for (const r of s.rooms) {
     const [cx, cy] = tf(r.x ?? (r.x0 + r.x1) / 2, r.y ?? (r.y0 + r.y1) / 2), name = r.name.trim();
     const isCur = active && r.id === s.current_room;
-    if (isCur) {
+    if (isCur && !app.mask) {
       const pts = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]].map(([x, y]) => tf(x, y).join(",")).join(" ");
       svg.append(sv("polygon", { points: pts, fill: "rgba(245,158,11,.38)", stroke: "#f59e0b", "stroke-width": "1", "pointer-events": "none" }));
     }
@@ -437,6 +512,8 @@ function drawOverlay() {
       t.textContent = name; svg.append(t);
     }
   }
+  if (s.charger && s.charger.x != null) { const [gx, gy] = tf(s.charger.x, s.charger.y);
+    svg.append(sv("rect", { x: gx - 3.5, y: gy - 3.5, width: 7, height: 7, rx: 2, fill: "#2b2d8c", stroke: "#fff", "stroke-width": ".8", "pointer-events": "none" })); }
   if (app.tab === "area") drawAreas(svg);
   if (s.vacuum) { const [vx, vy] = tf(s.vacuum.x, s.vacuum.y); svg.append(sv("circle", { cx: vx, cy: vy, r: 3, fill: "#f59e0b", stroke: "#fff", "stroke-width": "1" })); }
 }
@@ -471,6 +548,22 @@ function drawAreas(svg) {
   });
 }
 
+/* tint the selected rooms (blue) and the room being cleaned (orange) from the per-pixel room mask */
+function tint(svg, current) {
+  const m = app.mask, sel = [...app.selected].sort().join(",") + "|" + (app.tab === "partition" ? 1 : 0) + "|" + current;
+  if (app.tintKey !== sel) {
+    const c = document.createElement("canvas"); c.width = m.w; c.height = m.h;
+    const x = c.getContext("2d"), out = x.createImageData(m.w, m.h), o = out.data;
+    for (let i = 0; i < m.ids.length; i++) {
+      const id = m.ids[i]; if (!id) continue;
+      if (id === current) { o[i * 4] = 245; o[i * 4 + 1] = 158; o[i * 4 + 2] = 11; o[i * 4 + 3] = 105; }
+      else if (app.tab === "partition" && app.selected.has(id)) { o[i * 4] = 56; o[i * 4 + 1] = 112; o[i * 4 + 2] = 235; o[i * 4 + 3] = 95; }
+    }
+    x.putImageData(out, 0, 0); app.tintKey = sel; app.tintUrl = c.toDataURL();
+  }
+  svg.append(sv("image", { href: app.tintUrl, x: 0, y: 0, width: m.w, height: m.h, "pointer-events": "none", style: "image-rendering:auto" }));
+}
+
 function chip(svg, r, name, cx, cy) {
   const g = sv("g", { style: "cursor:pointer" });
   const on = app.selected.has(r.id);
@@ -482,7 +575,7 @@ function chip(svg, r, name, cx, cy) {
   g.append(sv("circle", { cx: 6.2, cy: 0, r: 3.6, fill: on ? "#4a8df0" : "#e3e3e3" }));
   if (on) g.append(sv("path", { d: "M4.4 0.1l1.4 1.5 2.5-3", fill: "none", stroke: "#fff", "stroke-width": "1", "stroke-linecap": "round", "stroke-linejoin": "round" }));
   t.setAttribute("x", 12.2);
-  g.addEventListener("click", () => { app.selected.has(r.id) ? app.selected.delete(r.id) : app.selected.add(r.id); drawOverlay(); updateStart(); });
+  g.addEventListener("click", ev => { ev.stopPropagation(); app.selected.has(r.id) ? app.selected.delete(r.id) : app.selected.add(r.id); drawOverlay(); updateStart(); });
 }
 
 /* state polling and buttons */

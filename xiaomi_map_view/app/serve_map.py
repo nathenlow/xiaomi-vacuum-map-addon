@@ -173,6 +173,8 @@ def make_handler(store, runtime, flow, allowed_peers):
             did, what = m.group(1), m.group(2)
             if what == "map.png":
                 return self._file(os.path.join(store.device_dir(did), "map.png"))
+            if what == "rooms.png":      # per-pixel room ids, for tapping a room anywhere on it
+                return self._file(os.path.join(store.device_dir(did), "rooms.png"))
             if what == "setup":
                 return self._send(200, dict(self._map_setup(did), device=public(item["entry"])))
             if what == "status":

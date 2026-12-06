@@ -12,6 +12,7 @@ custom_components/). Produces, in the output directory:
 Credentials are prompted for (password hidden) or read from XIAOMI_USERNAME /
 XIAOMI_PASSWORD. They are never written to disk.
 """
+from PIL import Image, ImageFilter
 import argparse
 import getpass
 import hashlib
@@ -20,12 +21,14 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 
 
 from custom_components.xiaomi_cloud_map_extractor.common.xiaomi_cloud_connector import XiaomiCloudConnector
 from custom_components.xiaomi_cloud_map_extractor.const import *
 from custom_components.xiaomi_cloud_map_extractor.dreame.vacuum import DreameVacuum
+from custom_components.xiaomi_cloud_map_extractor.roidmi.image_handler import ImageHandlerRoidmi as RoidmiImageHandler
 from custom_components.xiaomi_cloud_map_extractor.roidmi.vacuum import RoidmiVacuum
 from custom_components.xiaomi_cloud_map_extractor.viomi.vacuum import ViomiVacuum
 from custom_components.xiaomi_cloud_map_extractor.xiaomi.vacuum import XiaomiVacuum
@@ -37,11 +40,27 @@ DEVICE_CLASSES = {
     CONF_AVAILABLE_API_DREAME: DreameVacuum,
 }
 
+_PARSE_LOCK = threading.Lock()
+
 IMAGE_CONFIG = {
     CONF_SCALE: 1,
     CONF_ROTATE: 0,
     CONF_TRIM: {CONF_LEFT: 0, CONF_RIGHT: 0, CONF_TOP: 0, CONF_BOTTOM: 0},
 }
+
+# A light, Mi Home-like palette. Outside and unknown areas are transparent so the page background shows through.
+_ROOM_PALETTE = [(255, 214, 153), (170, 205, 245), (245, 178, 178), (163, 222, 190), (205, 190, 245), (252, 233, 150),
+                 (150, 226, 226), (245, 185, 215), (200, 222, 150), (255, 196, 160), (160, 190, 235), (190, 235, 210),
+                 (225, 200, 245), (250, 220, 170), (170, 220, 240), (240, 200, 200)]
+COLORS = {
+    COLOR_MAP_OUTSIDE: (0, 0, 0, 0),
+    COLOR_UNKNOWN: (0, 0, 0, 0),
+    COLOR_MAP_WALL_V2: (96, 102, 118, 255),
+    COLOR_PATH: (255, 255, 255, 190),
+    **{f"{COLOR_ROOM_PREFIX}{i}": c + (255,) for i, c in enumerate(_ROOM_PALETTE)},
+}
+UPSCALE = 3        # the raw map is tiny; smooth upscaling makes room edges and walls look clean
+PAD = 8            # transparent margin kept around the map, in raw pixels
 
 SIZES = {
     CONF_SIZE_VACUUM_RADIUS: 6,
@@ -394,7 +413,13 @@ def fetch_map(device, out, host, token, map_name=None):
     for name in candidates:
         if device.get_map_url(name) is None:
             continue
-        map_data, _ = device.get_map(name, {}, CONF_AVAILABLE_DRAWABLES[1:], [], SIZES, IMAGE_CONFIG, out)
+        # The vacuum and charger are drawn by the page, crisply, so they are left out of the raster.
+        drawables = [d for d in CONF_AVAILABLE_DRAWABLES[1:] if d not in (DRAWABLE_VACUUM_POSITION, DRAWABLE_CHARGER)]
+        with _PARSE_LOCK:       # the room mask is shared state in the parser, so parse one map at a time
+            RoidmiImageHandler.last_mask = None
+            map_data, _ = device.get_map(name, dict(COLORS), drawables, [], SIZES, IMAGE_CONFIG, out)
+            if map_data is not None:
+                map_data.room_mask = RoidmiImageHandler.last_mask
         if map_data is not None:
             if map_data.image.is_empty:
                 raise RuntimeError("The map is empty (has the vacuum finished a mapping run?).")
@@ -403,14 +428,39 @@ def fetch_map(device, out, host, token, map_name=None):
                        "or the cloud has no map file yet.")
 
 
+def tidy_image(image, mask, calibration):
+    """Crop to the map's content and upscale smoothly. The room mask gets the same crop and scale, and the
+    calibration points are moved to match, so everything still lines up."""
+    # Opening on the alpha channel erases isolated specks and hair-thin stray lines outside the rooms.
+    alpha = image.getchannel("A").filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))
+    image = image.copy()
+    image.putalpha(alpha)
+    box = alpha.getbbox()
+    if box:
+        l, t = max(box[0] - PAD, 0), max(box[1] - PAD, 0)
+        r, b = min(box[2] + PAD, image.width), min(box[3] + PAD, image.height)
+    else:
+        l, t, r, b = 0, 0, image.width, image.height
+    image = image.crop((l, t, r, b)).resize(((r - l) * UPSCALE, (b - t) * UPSCALE), resample=Image.BICUBIC)
+    if mask is not None:
+        mask = mask.crop((l, t, r, b)).resize(image.size, resample=Image.NEAREST)
+    if calibration:
+        calibration = [{"vacuum": p["vacuum"], "map": {"x": (p["map"]["x"] - l) * UPSCALE, "y": (p["map"]["y"] - t) * UPSCALE}}
+                       for p in calibration]
+    return image, mask, calibration
+
+
 def write_outputs(map_data, map_name, model, api, out, entity):
     """Write map.png, map_data.json and the card config. Each file is replaced atomically so a web
     server reading them at the same moment never sees a half-written file."""
-    buf = io.BytesIO()
-    map_data.image.data.save(buf, format="PNG")
-    _atomic_write(os.path.join(out, "map.png"), buf.getvalue(), mode="wb")
-
     calibration = map_data.calibration()
+    image, mask, calibration = tidy_image(map_data.image.data, getattr(map_data, "room_mask", None), calibration)
+    for name, img in (("map.png", image), ("rooms.png", mask)):
+        if img is None:
+            continue
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        _atomic_write(os.path.join(out, name), buf.getvalue(), mode="wb")
     rooms = []
     for num, room in (map_data.rooms or {}).items():
         rooms.append({"id": num, "name": room.name or f"Room {num}",

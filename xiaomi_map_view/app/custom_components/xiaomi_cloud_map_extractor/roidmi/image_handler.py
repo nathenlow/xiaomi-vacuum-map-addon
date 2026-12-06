@@ -15,6 +15,7 @@ class ImageHandlerRoidmi(ImageHandler):
     MAP_WALL = 0
     MAP_OUTSIDE = 127
     MAP_UNKNOWN = 255
+    last_mask = None  # local addition: 8-bit image whose pixel value is the room number (0 = no room)
 
     @staticmethod
     def parse(raw_data: bytes, width: int, height: int, colors: Colors, image_config: ImageConfig,
@@ -32,6 +33,8 @@ class ImageHandlerRoidmi(ImageHandler):
             return ImageHandler.create_empty_map_image(colors), rooms
         image = Image.new('RGBA', (trimmed_width, trimmed_height))
         pixels = image.load()
+        mask = Image.new('L', (trimmed_width, trimmed_height), 0)
+        mask_pixels = mask.load()
         unknown_pixels = set()
         for img_y in range(trimmed_height):
             for img_x in range(trimmed_width):
@@ -48,6 +51,7 @@ class ImageHandlerRoidmi(ImageHandler):
                     room_x = img_x + trim_left
                     room_y = img_y + trim_bottom
                     room_number = pixel_type
+                    mask_pixels[x, y] = room_number if room_number < 256 else 0
                     if room_number not in rooms:
                         rooms[room_number] = (room_x, room_y, room_x, room_y)
                     else:
@@ -62,6 +66,8 @@ class ImageHandlerRoidmi(ImageHandler):
                     unknown_pixels.add(pixel_type)
         if image_config["scale"] != 1 and trimmed_width != 0 and trimmed_height != 0:
             image = image.resize((int(trimmed_width * scale), int(trimmed_height * scale)), resample=Image.NEAREST)
+            mask = mask.resize(image.size, resample=Image.NEAREST)
+        ImageHandlerRoidmi.last_mask = mask
         if len(unknown_pixels) > 0:
             _LOGGER.warning('unknown pixel_types: %s', unknown_pixels)
         return image, rooms

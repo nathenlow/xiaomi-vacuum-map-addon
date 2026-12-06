@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vacuum Map</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --text: #1d2330; --muted: #667085; --line: #dfe3ea;
+    --accent: #2563eb; --accent-soft: rgba(37, 99, 235, .28); --ok: #15803d; --warn: #b45309; --err: #b91c1c;
+    --room: rgba(100, 116, 139, .16); --room-line: rgba(71, 85, 105, .55);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12151b; --panel: #1b2029; --text: #e6e9ef; --muted: #95a0b3; --line: #2b3240;
+      --accent: #6ea0ff; --accent-soft: rgba(110, 160, 255, .32); --ok: #4ade80; --warn: #fbbf24; --err: #f87171;
+      --room: rgba(148, 163, 184, .16); --room-line: rgba(148, 163, 184, .55);
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  .status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--panel);
+            border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.fetching { background: var(--warn); animation: pulse 1s infinite; }
+  .dot.done { background: var(--ok); }
+  .dot.error { background: var(--err); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .status .msg { flex: 1; min-width: 200px; }
+  .status .sub { color: var(--muted); font-size: 13px; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+           border-radius: 8px; padding: 6px 12px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .stage { position: relative; line-height: 0; }
+  .stage img { width: 100%; height: auto; image-rendering: pixelated; display: block; border-radius: 6px; }
+  .stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .room { fill: var(--room); stroke: var(--room-line); stroke-width: .4; cursor: pointer; }
+  .room:hover { stroke: var(--accent); stroke-width: .8; }
+  .room.run { stroke: var(--accent); stroke-width: .6; stroke-dasharray: 2 1.2; fill: rgba(37, 99, 235, .08); }
+  .room.current { fill: rgba(245, 158, 11, .42); stroke: #f59e0b; stroke-width: 1.1; stroke-dasharray: none; }
+  .fresh .room.current { animation: glow 1.4s ease-in-out infinite; }
+  @keyframes glow { 50% { fill: rgba(245, 158, 11, .16); } }
+  .vac { fill: #f59e0b; stroke: #fff; stroke-width: .8; pointer-events: none; }
+  .runbar { margin: 0 0 10px; line-height: 1.45; }
+  .runbar b { color: var(--text); }
+  .runbar .muted { color: var(--muted); font-size: 13px; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .badge.now { background: #f59e0b; border-color: #f59e0b; color: #1d2330; font-weight: 600; }
+  .room.sel { fill: var(--accent-soft); stroke: var(--accent); stroke-width: .9; }
+  .label { font-size: 4.2px; fill: var(--text); text-anchor: middle; dominant-baseline: middle; pointer-events: none;
+           paint-order: stroke; stroke: var(--panel); stroke-width: .9px; font-weight: 600; }
+  .empty { padding: 40px 10px; text-align: center; color: var(--muted); line-height: 1.5; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 8px; }
+  ul.rooms { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 2px; }
+  ul.rooms label { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+  ul.rooms label:hover { background: var(--bg); }
+  ul.rooms .id { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  pre { margin: 0 0 8px; padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+        font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; white-space: pre; }
+  form.step { display: grid; gap: 10px; max-width: 360px; }
+  form.step label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  form.step input[type=text], form.step input[type=password], form.step select {
+    font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); }
+  form.step img { max-width: 240px; border-radius: 6px; background: #fff; }
+  .dev { display: flex; gap: 8px; align-items: center; padding: 6px 4px; }
+  .dev.off { opacity: .5; }
+  .hint { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="status" id="status">
+    <span class="dot" id="dot"></span>
+    <div class="msg"><div id="msg">Loading saved map…</div><div class="sub" id="sub"></div></div>
+    <label class="sub"><input type="checkbox" id="auto"> Auto-refresh every 20 s</label>
+    <button id="refresh">Refresh from Xiaomi</button>
+  </div>
+
+  <section class="card" id="login" hidden>
+    <h2>Sign in to Xiaomi</h2>
+    <p class="hint" id="loginMsg"></p>
+    <form class="step" id="stepCreds">
+      <label>Account (email, phone or Xiaomi ID)<input type="text" id="user" autocomplete="username"></label>
+      <label>Password<input type="password" id="pass" autocomplete="current-password"></label>
+      <label>Region
+        <select id="region">
+          <option value="cn">China (cn)</option><option value="de">Europe (de)</option>
+          <option value="us">United States (us)</option><option value="sg">Singapore (sg)</option>
+          <option value="in">India (in)</option><option value="ru">Russia (ru)</option>
+          <option value="tw">Taiwan (tw)</option><option value="i2">i2</option>
+        </select>
+      </label>
+      <button class="primary" type="submit">Sign in</button>
+      <p class="hint">Your password is only used for this sign-in and is never saved. Afterwards only a session token is kept.</p>
+    </form>
+    <form class="step" id="stepCaptcha" hidden>
+      <img id="capImg" alt="CAPTCHA">
+      <label>Characters shown<input type="text" id="capCode" autocomplete="off" autocapitalize="off"></label>
+      <button class="primary" type="submit">Continue</button>
+    </form>
+    <form class="step" id="stepVerify" hidden>
+      <p id="verifyMsg"></p>
+      <label>Verification code<input type="text" id="verCode" inputmode="numeric" autocomplete="one-time-code"></label>
+      <button class="primary" type="submit">Verify</button>
+    </form>
+    <form class="step" id="stepDevice" hidden>
+      <div id="devList"></div>
+      <button class="primary" type="submit">Use this vacuum</button>
+    </form>
+  </section>
+
+  <div class="layout">
+    <section class="card" id="mapcard">
+      <div class="runbar" id="runbar" hidden></div>
+      <div class="stage" id="stage" hidden>
+        <img id="img" alt="Vacuum map">
+        <svg id="overlay"></svg>
+      </div>
+      <div class="empty" id="empty" hidden>
+        No map yet. Sign in to Xiaomi above and your map will load here.
+      </div>
+    </section>
+
+    <aside class="card">
+      <h2>Rooms</h2>
+      <ul class="rooms" id="rooms"></ul>
+      <div class="row">
+        <button id="all">Select all</button>
+        <button id="none">Clear</button>
+      </div>
+
+      <h2>Clean selected rooms</h2>
+      <pre id="roomCall">Select one or more rooms.</pre>
+      <div class="row"><button id="copyRoom" disabled>Copy action</button></div>
+
+      <h2>Clean whole house</h2>
+      <pre id="houseCall"></pre>
+      <div class="row"><button id="copyHouse" disabled>Copy action</button></div>
+      <p class="hint" id="mapIdNote"></p>
+    </aside>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let setup = null, selected = new Set(), poll = null, startedAt = null;
+
+const ago = ts => {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (s < 90) return "just now";
+  if (s < 5400) return Math.round(s / 60) + " min ago";
+  if (s < 172800) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
+};
+
+function setStatus(state, message, sub) {
+  $("dot").className = "dot " + (state || "");
+  $("msg").textContent = message;
+  $("sub").textContent = sub || "";
+}
+
+// Fit vacuum coordinates to image pixels from the three calibration points (affine transform).
+function makeTransform(points) {
+  const [p0, p1, p2] = points;
+  const d1 = [p1.vacuum.x - p0.vacuum.x, p1.vacuum.y - p0.vacuum.y];
+  const d2 = [p2.vacuum.x - p0.vacuum.x, p2.vacuum.y - p0.vacuum.y];
+  const m1 = [p1.map.x - p0.map.x, p1.map.y - p0.map.y];
+  const m2 = [p2.map.x - p0.map.x, p2.map.y - p0.map.y];
+  const det = d1[0] * d2[1] - d1[1] * d2[0];
+  // A = [m1 m2] * inverse([d1 d2])
+  const A = [
+    [(m1[0] * d2[1] - m2[0] * d1[1]) / det, (-m1[0] * d2[0] + m2[0] * d1[0]) / det],
+    [(m1[1] * d2[1] - m2[1] * d1[1]) / det, (-m1[1] * d2[0] + m2[1] * d1[0]) / det],
+  ];
+  return (x, y) => {
+    const dx = x - p0.vacuum.x, dy = y - p0.vacuum.y;
+    return [p0.map.x + A[0][0] * dx + A[0][1] * dy, p0.map.y + A[1][0] * dx + A[1][1] * dy];
+  };
+}
+
+const svgEl = (tag, attrs) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+};
+
+function render() {
+  if (!setup || setup.empty) {
+    $("stage").hidden = true; $("empty").hidden = false;
+    $("rooms").innerHTML = ""; updateCalls();
+    return;
+  }
+  $("empty").hidden = true; $("stage").hidden = false;
+  const img = $("img");
+  const draw = () => {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const svg = $("overlay");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.replaceChildren();
+    const tf = makeTransform(setup.calibration_points);
+    for (const r of setup.rooms) {
+      const pts = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]].map(([x, y]) => tf(x, y));
+      const cls = "room" + (r.id === setup.current_room ? " current" : (setup.run_rooms || []).includes(r.id) ? " run" : "");
+      const poly = svgEl("polygon", { points: pts.map(p => p.join(",")).join(" "), class: cls, "data-id": r.id });
+      poly.addEventListener("click", () => toggle(r.id));
+      svg.appendChild(poly);
+      const cx = r.x ?? (r.x0 + r.x1) / 2, cy = r.y ?? (r.y0 + r.y1) / 2;
+      const [lx, ly] = tf(cx, cy);
+      const t = svgEl("text", { x: lx, y: ly, class: "label" });
+      t.textContent = r.name.trim();
+      svg.appendChild(t);
+    }
+    if (setup.vacuum) {
+      const [vx, vy] = tf(setup.vacuum.x, setup.vacuum.y);
+      svg.appendChild(svgEl("circle", { cx: vx, cy: vy, r: 2.2, class: "vac" }));
+    }
+    paintSelection();
+  };
+  const src = "map.png?v=" + (setup.fetched_at || 0);
+  if (img.getAttribute("src") !== src) { img.onload = draw; img.src = src; } else if (img.complete) draw();
+
+  const list = $("rooms");
+  list.replaceChildren();
+  selected = new Set([...selected].filter(id => setup.rooms.some(r => r.id === id)));
+  for (const r of setup.rooms) {
+    const li = document.createElement("li");
+    const label = document.createElement("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = selected.has(r.id);
+    cb.addEventListener("change", () => toggle(r.id, cb.checked));
+    const name = document.createElement("span"); name.textContent = r.name.trim();
+    const id = document.createElement("span"); id.className = "id"; id.textContent = "#" + r.id;
+    label.append(cb, name);
+    const state = r.id === setup.current_room ? "now" : (setup.run_rooms || []).includes(r.id) ? "run" : "";
+    if (state) {
+      const b = document.createElement("span"); b.className = "badge " + state;
+      b.textContent = state === "now" ? "cleaning now" : "in this run"; label.appendChild(b);
+    }
+    label.appendChild(id); li.appendChild(label); list.appendChild(li);
+  }
+  renderRun();
+  updateCalls();
+}
+
+// "In this run" and "cleaning now" come from the last map snapshot, so say how old it is.
+function renderRun() {
+  const bar = $("runbar"), stage = $("stage");
+  const names = ids => ids.map(id => setup.rooms.find(r => r.id === id)?.name.trim()).filter(Boolean);
+  const run = setup.run_rooms || [];
+  if (setup.empty || (!setup.current_room && !run.length)) { bar.hidden = true; stage.classList.remove("fresh"); return; }
+  const age = Date.now() / 1000 - (setup.fetched_at || 0);
+  const fresh = age < 600;
+  stage.classList.toggle("fresh", fresh);
+  const cur = names([setup.current_room])[0];
+  bar.replaceChildren();
+  const line = document.createElement("div");
+  const strong = document.createElement("b");
+  strong.textContent = cur ? "Cleaning now: " + cur : "No room is being cleaned right now";
+  line.appendChild(strong);
+  if (run.length) line.append(" · this run: " + names(run).join(", "));
+  const note = document.createElement("div"); note.className = "muted";
+  note.textContent = (fresh ? "From the map fetched " : "From an old snapshot, fetched ") + ago(setup.fetched_at) +
+    (fresh ? "." : ". The vacuum may have moved since; refresh for the current state.");
+  bar.append(line, note); bar.hidden = false;
+}
+
+function toggle(id, force) {
+  const on = force === undefined ? !selected.has(id) : force;
+  on ? selected.add(id) : selected.delete(id);
+  paintSelection();
+}
+
+function paintSelection() {
+  document.querySelectorAll("#overlay .room").forEach(p => p.classList.toggle("sel", selected.has(+p.dataset.id)));
+  document.querySelectorAll("#rooms input").forEach((cb, i) => { cb.checked = selected.has(setup.rooms[i].id); });
+  updateCalls();
+}
+
+function actionYaml(mode, ids) {
+  const info = JSON.stringify({ mapId: setup.map_id, segmentId: ids });
+  return [
+    "action: xiaomi_miot.call_action",
+    "data:",
+    `  entity_id: ${setup.entity}`,
+    "  siid: 14",
+    "  aiid: 1",
+    "  params:",
+    `    - ${mode}`,
+    `    - '${info}'`,
+  ].join("\n");
+}
+
+function updateCalls() {
+  const ok = setup && !setup.empty && setup.map_id != null;
+  $("copyRoom").disabled = !ok || selected.size === 0;
+  $("copyHouse").disabled = !ok;
+  if (!setup || setup.empty) { $("houseCall").textContent = ""; $("mapIdNote").textContent = ""; return; }
+  if (!ok) {
+    $("roomCall").textContent = "This vacuum model has no cleaning call configured yet.";
+    $("houseCall").textContent = "";
+    return;
+  }
+  const ids = setup.rooms.map(r => r.id).filter(id => selected.has(id));
+  $("roomCall").textContent = ids.length ? actionYaml(2, ids) : "Select one or more rooms.";
+  $("houseCall").textContent = actionYaml(1, []);
+  $("mapIdNote").textContent = `Map ID ${setup.map_id} comes from the latest map fetched ${ago(setup.fetched_at)}. ` +
+    `If you remap the house it changes, and a refresh picks up the new one.`;
+}
+
+async function loadSetup() {
+  const res = await fetch("api/setup", { cache: "no-store" });
+  setup = await res.json();
+  render();
+  return setup;
+}
+
+function savedLine() {
+  return setup && !setup.empty && setup.fetched_at ? `Saved map from ${ago(setup.fetched_at)}` : "";
+}
+
+async function checkStatus() {
+  const st = await (await fetch("api/status", { cache: "no-store" })).json();
+  if (st.state === "fetching") {
+    const secs = Math.round(st.now - st.started);
+    setStatus("fetching", "Showing the saved map. Fetching the current one from Xiaomi…",
+              `${savedLine()} · ${secs}s elapsed, you can keep using the view`);
+    return false;
+  }
+  clearInterval(poll); poll = null;
+  $("refresh").disabled = false;
+  if (st.state === "done") {
+    await loadSetup();
+    setStatus("done", "Map is up to date.", savedLine());
+  } else if (st.state === "error") {
+    setStatus("error", st.message, savedLine() ? savedLine() + " (still showing it)" : "");
+    if (/sign in|signed in/i.test(st.message)) showLogin(st.message);
+  }
+  return true;
+}
+
+function startRefresh() {
+  $("refresh").disabled = true;
+  fetch("api/refresh", { method: "POST", headers: { "X-Map-View": "1" } })
+    .then(() => {
+      if (poll) clearInterval(poll);
+      checkStatus().then(done => { if (!done) poll = setInterval(checkStatus, 1500); });
+    })
+    .catch(() => { setStatus("error", "Could not reach the local server.", ""); $("refresh").disabled = false; });
+}
+
+// ---- Xiaomi sign-in (CAPTCHA and email/SMS code steps happen here because an add-on has no terminal) ----
+const STEPS = ["Creds", "Captcha", "Verify", "Device"];
+const showStep = name => STEPS.forEach(s => { $("step" + s).hidden = s !== name; });
+
+function showLogin(message) {
+  $("login").hidden = false;
+  $("loginMsg").textContent = message || "";
+  showStep("Creds");
+  if (setup && setup.country) $("region").value = setup.country;
+}
+
+async function auth(path, body) {
+  const res = await fetch("api/auth/" + path, {
+    method: "POST", headers: { "X-Map-View": "1", "Content-Type": "application/json" }, body: JSON.stringify(body || {}),
+  });
+  return res.json();
+}
+
+function handleAuth(res) {
+  $("loginMsg").textContent = res.message || "";
+  if (res.state === "captcha") {
+    $("capImg").src = res.image; $("capCode").value = ""; showStep("Captcha"); $("capCode").focus();
+    if (!res.message) $("loginMsg").textContent = "Xiaomi wants a CAPTCHA. Type the characters shown.";
+  } else if (res.state === "verify") {
+    $("verifyMsg").textContent = `Xiaomi sent a verification code to your ${res.kind.toLowerCase()}.`;
+    $("verCode").value = ""; showStep("Verify"); $("verCode").focus();
+  } else if (res.state === "pick_device") {
+    const list = $("devList"); list.replaceChildren();
+    res.devices.forEach(d => {
+      const row = document.createElement("label"); row.className = "dev" + (d.supported ? "" : " off");
+      const r = document.createElement("input"); r.type = "radio"; r.name = "dev"; r.value = d.index; r.disabled = !d.supported;
+      row.append(r, `${d.name || d.model} (${d.model}${d.supported ? "" : ", not a supported vacuum"})`);
+      list.appendChild(row);
+    });
+    showStep("Device");
+  } else if (res.state === "done") {
+    $("login").hidden = true; $("pass").value = "";
+    loadSetup().then(startRefresh);
+  } else {
+    showStep("Creds"); $("loginMsg").textContent = res.message || "Sign-in failed.";
+  }
+}
+
+function wireStep(formId, build) {
+  $(formId).addEventListener("submit", async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector("button"); btn.disabled = true;
+    try { handleAuth(await build()); }
+    catch (err) { $("loginMsg").textContent = "Could not reach the server."; }
+    btn.disabled = false;
+  });
+}
+wireStep("stepCreds", () => auth("start", { username: $("user").value, password: $("pass").value, country: $("region").value }));
+wireStep("stepCaptcha", () => auth("captcha", { code: $("capCode").value }));
+wireStep("stepVerify", () => auth("verify", { code: $("verCode").value }));
+wireStep("stepDevice", () => {
+  const picked = document.querySelector("#devList input:checked");
+  return auth("device", { index: picked ? picked.value : null });
+});
+
+$("refresh").addEventListener("click", startRefresh);
+let autoTimer = null;
+const setAuto = on => {
+  clearInterval(autoTimer); autoTimer = null;
+  if (on) autoTimer = setInterval(() => { if (!poll && !document.hidden) startRefresh(); }, 20000);
+  try { localStorage.setItem("autoRefresh", on ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+};
+$("auto").addEventListener("change", e => setAuto(e.target.checked));
+try { if (localStorage.getItem("autoRefresh") === "1") { $("auto").checked = true; setAuto(true); } } catch (e) { /* ignore */ }
+$("all").addEventListener("click", () => { setup?.rooms?.forEach(r => selected.add(r.id)); paintSelection(); });
+$("none").addEventListener("click", () => { selected.clear(); paintSelection(); });
+for (const [btn, pre] of [["copyRoom", "roomCall"], ["copyHouse", "houseCall"]]) {
+  $(btn).addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($(pre).textContent); const t = $(btn).textContent; $(btn).textContent = "Copied"; setTimeout(() => $(btn).textContent = t, 1200); }
+    catch (e) { /* clipboard unavailable: the text is selectable in the block */ }
+  });
+}
+
+// 1. show the saved setup immediately  2. then fetch the current map in the background
+loadSetup().then(() => {
+  setStatus("", setup && !setup.empty ? "Showing the saved map." : "No saved map yet.", savedLine());
+  if (setup.logged_in) startRefresh();
+  else { showLogin("Sign in to fetch the live map."); setStatus("", setup.empty ? "No map yet." : "Showing the saved map.", savedLine()); }
+}).catch(() => setStatus("error", "Could not load the saved setup.", ""));
+</script>
+</body>
+</html>

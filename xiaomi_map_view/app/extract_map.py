@@ -352,52 +352,21 @@ def build_card_yaml(entity, calibration, rooms, map_id=None):
     return json.dumps(card, indent=2, ensure_ascii=False) + "\n"
 
 
-SESSION_FILE = "session.json"
+from store import Store, atomic_write as _atomic_write
 
 
-def _atomic_write(path, data, mode="w", private=False):
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o644)
-    with os.fdopen(fd, mode) as f:
-        f.write(data)
-    os.replace(tmp, path)
+def make_device(connector, entry):
+    """The map-downloading object for a saved device entry (see store.py)."""
+    return DEVICE_CLASSES[entry["api"]](connector, entry["country"], entry["uid"], entry["did"], entry["model"])
 
 
-def save_session(c, out, country, dev, api, host, entity):
-    """Keep the login *session* (never the password) so later refreshes skip CAPTCHA/verification.
-    Owner-only file: anyone who can read it can use your Xiaomi session until it expires."""
-    state = {"country": country, "api": api, "host": host, "entity": entity,
-             "device": {k: dev.get(k) for k in ("uid", "did", "model", "token", "name")},
-             "session": {"ssecurity": c._ssecurity, "userId": c._userId, "cUserId": c._cUserId,
-                         "serviceToken": c._serviceToken, "passToken": c._passToken,
-                         "agent": c._agent, "device_id": c._device_id}}
-    _atomic_write(os.path.join(out, SESSION_FILE), json.dumps(state, indent=2), private=True)
-
-
-def load_session(out):
-    """Rebuild a logged-in connector and device from session.json; None if there is no saved session."""
-    try:
-        with open(os.path.join(out, SESSION_FILE)) as f:
-            state = json.load(f)
-    except (OSError, ValueError):
-        return None
-    c = XiaomiCloudConnector("", "")
-    ses = state["session"]
-    c._ssecurity, c._userId, c._cUserId = ses["ssecurity"], ses["userId"], ses["cUserId"]
-    c._serviceToken, c._agent, c._device_id = ses["serviceToken"], ses["agent"], ses["device_id"]
-    c._passToken = ses.get("passToken")
-    dev = state["device"]
-    device = DEVICE_CLASSES[state["api"]](c, state["country"], dev["uid"], dev["did"], dev["model"])
-    return {"device": device, "state": state}
-
-
-def renew_session(out):
+def renew_session(store):
     """Get a fresh service token from the long-lived passToken, like the Xiaomi app does: no password,
     no CAPTCHA. Returns True if the saved session was renewed."""
-    loaded = load_session(out)
-    if loaded is None or not loaded["state"]["session"].get("passToken"):
+    loaded = store.load_connector()
+    if loaded is None or not loaded[0]._passToken:
         return False
-    c = loaded["device"]._connector
+    c, country = loaded
     for domain in ("mi.com", "xiaomi.com"):
         c._session.cookies.set("deviceId", c._device_id, domain=domain)
     try:
@@ -414,9 +383,7 @@ def renew_session(out):
     c._passToken = j.get("passToken") or c._passToken
     if not c.login_step_3():
         return False
-    state = loaded["state"]
-    state["session"].update(ssecurity=c._ssecurity, serviceToken=c._serviceToken, passToken=c._passToken)
-    _atomic_write(os.path.join(out, SESSION_FILE), json.dumps(state, indent=2), private=True)
+    store.save_account(c, country)
     return True
 
 
@@ -496,24 +463,27 @@ def main():
         sys.exit("Login failed.\n" + explain_login_failure(connector))
 
     country, dev = pick_device(connector, args.country)
-    model, token = dev["model"], dev["token"]
+    model = dev["model"]
     api = detect_api(model, args.force_api)
     print(f"Device: {dev.get('name')} ({model}), region {country}, parser: {api}")
     if api not in DEVICE_CLASSES:
         sys.exit(f"Model {model} isn't supported by the extractor; try --force-api.")
-    device = DEVICE_CLASSES[api](connector, country, dev["uid"], dev["did"], model)
 
-    os.makedirs(args.out, exist_ok=True)
-    save_session(connector, args.out, country, dev, api, args.host, args.entity)
+    store = Store(args.out)
+    store.save_account(connector, country)
+    entry = store.upsert({"did": dev["did"], "uid": dev["uid"], "name": dev.get("name"), "model": model,
+                          "token": dev["token"], "country": country, "api": api,
+                          "ip": args.host or dev.get("localip")})
+    out = store.device_dir(entry["did"])
     try:
-        map_data, map_name = fetch_map(device, args.out, args.host, token, args.map_name)
+        map_data, map_name = fetch_map(make_device(connector, entry), out, entry["ip"], entry["token"], args.map_name)
     except RuntimeError as exc:
         sys.exit(str(exc))
-    data = write_outputs(map_data, map_name, model, api, args.out, args.entity)
+    data = write_outputs(map_data, map_name, model, api, out, args.entity)
 
-    print(f"\nWrote map.png, map_data.json, vacuum_map_card.yaml to {args.out}/")
+    print(f"\nWrote map.png, map_data.json, vacuum_map_card.yaml to {out}/")
     print(f"Rooms found: {len(data['rooms'])}; calibration points: {len(data['calibration_points'])}")
-    print(f"Login session saved to {args.out}/{SESSION_FILE} (owner-only). Start the live view with: python serve_map.py")
+    print(f"Login session saved to {args.out} (owner-only). Start the live view with: python serve_map.py")
 
 
 if __name__ == "__main__":

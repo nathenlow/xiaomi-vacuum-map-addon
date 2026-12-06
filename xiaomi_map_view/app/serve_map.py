@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Local map view for the vacuum.
+"""Web app for your Xiaomi vacuums: live map, controls and settings, for any number of devices.
 
-1. Opening the page shows the saved setup (map.png + map_data.json) straight away.
-2. In the background the server fetches the current map from the Xiaomi cloud and the page swaps in the
-   new image, map id and room list when it arrives. A slow or failed fetch never blocks the page.
-3. If there is no saved Xiaomi session (or it expired), the page offers a sign-in with CAPTCHA/email-code steps.
+  * The page opens on the saved map and state straight away; the current map is fetched from the Xiaomi
+    cloud in the background, and the vacuum itself is read and controlled over the local network.
+  * Sign-in (CAPTCHA and email/SMS code included) and adding devices happen in the page.
 
 Run standalone (python serve_map.py) or as a Home Assistant add-on (--addon, behind Home Assistant's ingress).
 """
@@ -12,23 +11,27 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import control
 import extract_map as em
+import login_flow
 from login_flow import LoginFlow
+from store import Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ADDON_OPTIONS = "/data/options.json"
 INGRESS_PEERS = {"172.30.32.2", "127.0.0.1"}  # the Supervisor's ingress proxy (and local health checks)
+DEVICE_ROUTE = re.compile(r"^/api/d/([A-Za-z0-9._-]+)/([a-z_]+(?:\.png)?)$")
 
 
 class Refresher:
-    """Runs at most one cloud fetch at a time and reports its progress."""
+    """Fetches one device's map from the cloud, at most one fetch at a time, and reports its progress."""
 
-    def __init__(self, out, entity):
-        self.out, self.entity = out, entity
+    def __init__(self, store, did):
+        self.store, self.did = store, did
         self._lock = threading.Lock()
         self.status = {"state": "idle", "message": "", "started": None, "finished": None}
 
@@ -48,29 +51,64 @@ class Refresher:
                            "started": time.time(), "finished": None}
         threading.Thread(target=self._run, daemon=True).start()
 
+    def _fetch(self, entry):
+        loaded = self.store.load_connector()
+        if loaded is None:
+            raise RuntimeError("Not signed in to Xiaomi yet.")
+        device = em.make_device(loaded[0], entry)
+        return em.fetch_map(device, self.store.device_dir(self.did), entry.get("ip"), entry["token"])
+
     def _run(self):
         try:
-            session = em.load_session(self.out)
-            if session is None:
-                raise RuntimeError("Not signed in to Xiaomi yet.")
-            state = session["state"]
+            entry = self.store.get(self.did)
+            if entry is None:
+                raise RuntimeError("Unknown device.")
             try:
-                map_data, name = em.fetch_map(session["device"], self.out, state.get("host"), state["device"]["token"])
+                map_data, name = self._fetch(entry)
             except RuntimeError:
                 # Most likely an expired service token: renew it from the passToken (no CAPTCHA) and retry once.
                 self._set(message="Renewing the Xiaomi session...")
-                if not em.renew_session(self.out):
-                    raise RuntimeError("Xiaomi didn't accept the saved session (it may have expired, or the cloud is slow). Sign in again if this keeps happening.")
-                session = em.load_session(self.out)
-                map_data, name = em.fetch_map(session["device"], self.out, state.get("host"), state["device"]["token"])
-            em.write_outputs(map_data, name, state["device"]["model"], state["api"], self.out,
-                             self.entity or state.get("entity") or "vacuum.my_vacuum")
+                if not em.renew_session(self.store):
+                    raise RuntimeError("Xiaomi didn't accept the saved session (it may have expired, or the cloud "
+                                       "is slow). Sign in again if this keeps happening.")
+                map_data, name = self._fetch(entry)
+            em.write_outputs(map_data, name, entry["model"], entry["api"], self.store.device_dir(self.did), None)
             self._set(state="done", message="Map updated.", finished=time.time())
         except Exception as exc:  # report anything to the page instead of dying silently in the thread
             self._set(state="error", message=str(exc), finished=time.time())
 
 
-def make_handler(out, refresher, flow, entity, country, allowed_peers):
+class Runtime:
+    """Per-device Refresher and Controller, created on first use and rebuilt when the device's settings change."""
+
+    def __init__(self, store):
+        self.store = store
+        self._lock = threading.Lock()
+        self._items = {}
+
+    def get(self, did):
+        entry = self.store.get(did)
+        if entry is None:
+            return None
+        with self._lock:
+            item = self._items.get(did)
+            if item is None or item["entry"] != entry:
+                old = item["refresher"] if item else Refresher(self.store, did)
+                item = {"entry": entry, "refresher": old, "controller": control.Controller(self.store, entry)}
+                self._items[did] = item
+            return item
+
+    def forget(self, did):
+        with self._lock:
+            self._items.pop(did, None)
+
+
+def public(entry):
+    """A device entry without its token."""
+    return {k: entry.get(k) for k in ("did", "name", "nickname", "model", "ip", "country")}
+
+
+def make_handler(store, runtime, flow, allowed_peers):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -101,31 +139,20 @@ def make_handler(out, refresher, flow, entity, country, allowed_peers):
                 return False
             return True
 
-        def _setup(self):
+        # -- reading ----------------------------------------------------------------------------------
+
+        def _app(self):
+            return {"logged_in": store.has_account(), "devices": [public(d) for d in store.devices()]}
+
+        def _map_setup(self, did):
+            out = store.device_dir(did)
             try:
                 with open(os.path.join(out, "map_data.json")) as f:
                     data = json.load(f)
             except (OSError, ValueError):
-                data = {"empty": True}
-            logged_in = os.path.exists(os.path.join(out, em.SESSION_FILE))
-            saved_entity = None
-            if logged_in:
-                try:
-                    with open(os.path.join(out, em.SESSION_FILE)) as f:
-                        saved_entity = json.load(f).get("entity")
-                except (OSError, ValueError):
-                    pass
-            if not data.get("empty"):
-                # Older map_data.json files lack these fields; derive them from what is on disk.
-                if data.get("fetched_at") is None:
-                    data["fetched_at"] = int(os.path.getmtime(os.path.join(out, "map_data.json")))
-                if "roidmi" in data.get("model", ""):
-                    raw = os.path.join(out, f"map_data_{data['model']}.gz")
-                    if data.get("map_id") is None:
-                        data["map_id"] = em.roidmi_map_id(raw)
-                    if "run_rooms" not in data:
-                        data.update(em.roidmi_run_info(raw))
-            data.update(entity=entity or saved_entity or "vacuum.my_vacuum", logged_in=logged_in, country=country)
+                return {"empty": True}
+            if data.get("fetched_at") is None:
+                data["fetched_at"] = int(os.path.getmtime(os.path.join(out, "map_data.json")))
             return data
 
         def do_GET(self):
@@ -134,13 +161,32 @@ def make_handler(out, refresher, flow, entity, country, allowed_peers):
             route = self.path.split("?")[0]
             if route == "/":
                 return self._file(os.path.join(HERE, "map_view.html"))
-            if route == "/map.png":
-                return self._file(os.path.join(out, "map.png"))
-            if route == "/api/setup":
-                return self._send(200, self._setup())
-            if route == "/api/status":
-                return self._send(200, refresher.snapshot())
+            if route == "/api/app":
+                return self._send(200, self._app())
+            if route == "/api/devices/available":
+                rows, error = login_flow.available_devices(store)
+                return self._send(200, {"devices": rows, "error": error})
+            m = DEVICE_ROUTE.match(route)
+            item = runtime.get(m.group(1)) if m else None
+            if not item:
+                return self._send(404, {"error": "not found"})
+            did, what = m.group(1), m.group(2)
+            if what == "map.png":
+                return self._file(os.path.join(store.device_dir(did), "map.png"))
+            if what == "setup":
+                return self._send(200, dict(self._map_setup(did), device=public(item["entry"])))
+            if what == "status":
+                return self._send(200, item["refresher"].snapshot())
+            try:
+                if what == "state":
+                    return self._send(200, item["controller"].state())
+                if what == "caps":
+                    return self._send(200, item["controller"].caps())
+            except control.ControlError as exc:
+                return self._send(200, {"error": str(exc)})
             self._send(404, {"error": "not found"})
+
+        # -- changing things --------------------------------------------------------------------------
 
         def do_POST(self):
             # The custom header can't be sent cross-site without a CORS preflight, which we never grant.
@@ -151,62 +197,76 @@ def make_handler(out, refresher, flow, entity, country, allowed_peers):
             try:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                if not isinstance(body, dict):
+                    raise ValueError
             except (ValueError, OSError):
                 return self._send(400, {"error": "bad request"})
-            r = self.path
-            if r == "/api/refresh":
-                refresher.start()
-                return self._send(200, refresher.snapshot())
-            if r == "/api/auth/start":
+            route = self.path
+            if route == "/api/auth/start":
                 return self._send(200, flow.start(body.get("username"), body.get("password"), body.get("country")))
-            if r == "/api/auth/captcha":
+            if route == "/api/auth/captcha":
                 return self._send(200, flow.captcha(body.get("code")))
-            if r == "/api/auth/verify":
+            if route == "/api/auth/verify":
                 return self._send(200, flow.verify(body.get("code")))
-            if r == "/api/auth/device":
-                return self._send(200, flow.choose_device(body.get("index")))
-            self._send(404, {"error": "not found"})
+            if route == "/api/auth/devices":
+                return self._send(200, flow.choose_devices(body.get("indexes")))
+            if route == "/api/devices/add":
+                entry, error = login_flow.add_device(store, str(body.get("did", "")), (body.get("ip") or "").strip() or None)
+                return self._send(200, {"device": public(entry) if entry else None, "error": error})
+            m = DEVICE_ROUTE.match(route)
+            item = runtime.get(m.group(1)) if m else None
+            if not item:
+                return self._send(404, {"error": "not found"})
+            did, what = m.group(1), m.group(2)
+            if what == "refresh":
+                item["refresher"].start()
+                return self._send(200, item["refresher"].snapshot())
+            if what == "update":
+                entry = store.update(did, ip=(body.get("ip") or "").strip() or None,
+                                     nickname=(body.get("nickname") or "").strip() or None)
+                return self._send(200, {"device": public(entry)})
+            if what == "remove":
+                store.remove(did)
+                runtime.forget(did)
+                return self._send(200, {"ok": True})
+            ctl = item["controller"]
+            try:
+                if what == "command":
+                    ctl.command(str(body.get("name", "")), body.get("args"))
+                elif what == "setting":
+                    ctl.set_setting(body.get("ref") or [], body.get("value"))
+                elif what == "reset":
+                    ctl.reset_consumable(body.get("ref") or [])
+                else:
+                    return self._send(404, {"error": "not found"})
+            except control.ControlError as exc:
+                return self._send(200, {"ok": False, "error": str(exc)})
+            self._send(200, {"ok": True})
 
     return Handler
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default=os.path.join(HERE, "output"))
-    ap.add_argument("--entity", help="HA vacuum entity id used in the generated service calls")
-    ap.add_argument("--country", help="Xiaomi region to preselect on the sign-in form")
-    ap.add_argument("--host", help="Vacuum LAN IP (Roborock-style models only)")
+    ap.add_argument("--data", default=os.path.join(HERE, "output"), help="Folder for saved login, devices and maps")
     ap.add_argument("--bind", default="127.0.0.1",
                     help="Address to listen on. Use 0.0.0.0 to reach it from other devices on your LAN "
-                         "(it has no login, so anyone on the network could open the map).")
+                         "(it has no login, so anyone on the network could open the app).")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--addon", action="store_true",
-                    help="Home Assistant add-on mode: options from /data/options.json, data in /data, "
-                         "only the ingress proxy may connect")
+                    help="Home Assistant add-on mode: data in /data, only the ingress proxy may connect")
     args = ap.parse_args()
 
     allowed_peers = None
     if args.addon:
-        try:
-            with open(ADDON_OPTIONS) as f:
-                opts = json.load(f)
-        except (OSError, ValueError):
-            opts = {}
-        args.out = "/data/output"
-        args.bind = "0.0.0.0"
-        args.entity = args.entity or opts.get("entity") or None
-        args.country = args.country or opts.get("country") or None
-        args.host = args.host or opts.get("host") or None
-        allowed_peers = INGRESS_PEERS
-    os.makedirs(args.out, exist_ok=True)
+        args.data, args.bind, allowed_peers = "/data", "0.0.0.0", INGRESS_PEERS
 
-    refresher = Refresher(args.out, args.entity)
-    flow = LoginFlow(args.out, args.entity, args.host)
-    handler = make_handler(args.out, refresher, flow, args.entity, args.country, allowed_peers)
+    store = Store(args.data)
+    handler = make_handler(store, Runtime(store), LoginFlow(store), allowed_peers)
     server = ThreadingHTTPServer((args.bind, args.port), handler)
-    print(f"Map view: http://{'localhost' if args.bind == '127.0.0.1' else args.bind}:{args.port}/", flush=True)
+    print(f"Vacuum app: http://{'localhost' if args.bind == '127.0.0.1' else args.bind}:{args.port}/", flush=True)
     if args.bind != "127.0.0.1" and not args.addon:
-        print("Warning: no authentication; anyone who can reach this port can see the map and trigger refreshes.")
+        print("Warning: no authentication; anyone who can reach this port can control your vacuums.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

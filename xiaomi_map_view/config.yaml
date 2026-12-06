@@ -1,7 +1,7 @@
 name: Xiaomi Vacuum Map
-version: "0.1.1"
+version: "0.2.0"
 slug: xiaomi_map_view
-description: Live map of a Xiaomi-cloud vacuum with room selection, in the Home Assistant sidebar
+description: Mi Home-style control panel for your Xiaomi vacuums, in the Home Assistant sidebar
 init: false
 arch:
   - aarch64
@@ -11,11 +11,5 @@ ingress: true
 ingress_port: 8765
 panel_icon: mdi:robot-vacuum
 panel_title: Vacuum Map
-options:
-  entity: ""
-  country: cn
-  host: ""
-schema:
-  entity: str?
-  country: list(cn|de|us|ru|tw|sg|in|i2)
-  host: str?
+options: {}
+schema: {}

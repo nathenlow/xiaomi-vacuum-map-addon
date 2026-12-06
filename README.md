@@ -18,6 +18,25 @@ Or manually: Settings → Add-ons → Add-on Store → ⋮ → Repositories → 
 
 See [xiaomi_map_view/DOCS.md](xiaomi_map_view/DOCS.md) for options and security notes.
 
+## Dashboard card
+
+To put the same panel on a dashboard, add the card as a resource (Settings → Dashboards → ⋮ → Resources → JavaScript module):
+
+```
+https://cdn.jsdelivr.net/gh/nathenlow/xiaomi-vacuum-map-addon@main/www/xiaomi-vacuum-card.js
+```
+
+or copy [www/xiaomi-vacuum-card.js](www/xiaomi-vacuum-card.js) to `/config/www/` and use `/local/xiaomi-vacuum-card.js`. Then add a card:
+
+```yaml
+type: custom:xiaomi-vacuum-card
+device: "441961054"   # optional: your vacuum's did, opens it directly
+height: 780           # optional, pixels
+```
+
+The card finds the add-on itself and opens it through Home Assistant's ingress, so it needs an administrator account
+and the add-on running.
+
 ## Credits
 
 The map parsing and Xiaomi cloud client come from

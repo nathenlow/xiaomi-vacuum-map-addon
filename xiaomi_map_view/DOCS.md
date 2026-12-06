@@ -14,7 +14,7 @@ A Mi Home-style control panel for your Xiaomi vacuums, in the Home Assistant sid
 2. Sign in with your Xiaomi account. If Xiaomi asks, type the CAPTCHA and the code it sends you.
 3. Choose your vacuums and enter each one's IP address (found in your router).
 
-Not yet available: Area and Point cleaning, Regular cleaning, Cleaning record (they need command formats that are not known yet).
+Not yet available: Point cleaning, Regular cleaning, Cleaning record (they need command formats that are not known yet).
 
 ## Security
 

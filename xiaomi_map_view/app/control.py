@@ -146,6 +146,26 @@ class Controller:
             raise ControlError("The map id isn't known yet. Refresh the map first.")
         self._act("sweep", [mode, json.dumps({"mapId": map_id, "segmentId": segments}, separators=(", ", ": "))])
 
+    def _areas(self, areas):
+        """Zone clean, as Mi Home sends it: [2, '{"MapId": N, "ExtraAreas": [{... "vertexs": [[x,y] x4] ...}]}']."""
+        if not isinstance(areas, list) or not 1 <= len(areas) <= 10:
+            raise ControlError("Draw 1 to 10 areas.")
+        map_id = self._map_id()
+        if map_id is None:
+            raise ControlError("The map id isn't known yet. Refresh the map first.")
+        extra = []
+        for i, a in enumerate(areas):
+            try:
+                x0, x1 = sorted((int(round(a["x0"])), int(round(a["x1"]))))
+                y0, y1 = sorted((int(round(a["y0"])), int(round(a["y1"]))))
+            except (KeyError, TypeError, ValueError):
+                raise ControlError("That area isn't valid.")
+            if x1 - x0 < 100 or y1 - y0 < 100 or max(abs(x0), abs(x1), abs(y0), abs(y1)) > 100000:
+                raise ControlError("That area is too small or off the map.")
+            extra.append({"name": "划区", "id": 300 + i, "tag": "4",
+                          "vertexs": [[x0, y1], [x1, y1], [x1, y0], [x0, y0]], "active": "normal", "mode": "area"})
+        self._act("sweep", [2, json.dumps({"MapId": map_id, "ExtraAreas": extra}, ensure_ascii=False, separators=(",", ":"))])
+
     def command(self, name, args=None):
         args = args or {}
         if name == "start":                       # "Whole map"
@@ -157,6 +177,8 @@ class Controller:
             if not isinstance(ids, list) or not ids or not all(isinstance(i, int) for i in ids):
                 raise ControlError("Pick at least one room.")
             return self._sweep(2, ids)
+        if name == "clean_areas":                 # "Area": rectangles in vacuum coordinates (mm)
+            return self._areas(args.get("areas"))
         simple = {"pause": "pause", "resume": "resume", "stop": "stop", "dock": "dock", "find": "find",
                   "dust": "dust"}
         if name in simple:

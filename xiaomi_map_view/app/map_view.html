@@ -307,7 +307,7 @@ function viewSignin() {
 /* ============================== main screen ============================== */
 async function viewMain() {
   const did = app.did, ui = app.ui = {};
-  app.setup = null; app.state = null; app.caps = null; app.selected = new Set();
+  app.setup = null; app.state = null; app.caps = null; app.selected = new Set(); app.areas = [];
   const dev = app.info.devices.find(d => d.did === did);
   if (!dev) { location.hash = ""; return; }
 
@@ -326,6 +326,7 @@ async function viewMain() {
   ui.dustBtn = tool(ICON.dust, "Collect dust", () => runCommand("dust"));
   ui.mapBtn = tool(ICON.pin, "Map", () => refreshMap(true));
   ui.modeBtn = tool(ICON.mode, "Mode", openMode);
+  ui.addBtn = tool(ICON.add, "Add", addArea); ui.addBtn.hidden = true; ui.addBtn.querySelector("svg").style.stroke = "#3a3fb0";
   ui.mapBtn.querySelector("svg").style.stroke = "#e9442f"; ui.modeBtn.querySelector("svg").style.stroke = "#3a3fb0";
   ui.dustBtn.querySelector("svg").style.stroke = "#4a4f9a";
   ui.dockLabel = h("span", {}, "Return to dock");
@@ -340,7 +341,7 @@ async function viewMain() {
     h("div", { class: "bar" }, back, h("div", {}, ui.title, ui.sub), dots),
     ui.tabs,
     h("div", { class: "stage-wrap" }, ui.stage, ui.empty, ui.notice,
-      h("div", { class: "tools left" }, ui.dustBtn, ui.mapBtn), h("div", { class: "tools right" }, ui.modeBtn)),
+      h("div", { class: "tools left" }, ui.dustBtn, ui.mapBtn), h("div", { class: "tools right" }, ui.addBtn, ui.modeBtn)),
     h("div", { class: "bottom" }, ui.dock, h("div", { class: "stats" }, s1, s2, s3), ui.start));
   document.addEventListener("click", closeMenu);
   setTab(app.tab);
@@ -366,9 +367,10 @@ function setTab(k) {
   app.tab = k;
   app.ui.tabs.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === k));
   const n = app.ui.notice;
-  n.hidden = !(k === "area" || k === "point");
-  n.textContent = k === "area" ? "Area cleaning needs the vacuum's exact command format, which isn't set up yet."
-                                : "Go-to-point cleaning needs the vacuum's exact command format, which isn't set up yet.";
+  n.hidden = k !== "point";
+  n.textContent = "Go-to-point cleaning needs the vacuum's exact command format, which isn't set up yet.";
+  app.ui.addBtn.hidden = k !== "area";
+  if (k === "area" && !app.areas.length) addArea();
   drawOverlay(); updateStart();
 }
 
@@ -431,7 +433,38 @@ function drawOverlay() {
       t.textContent = name; svg.append(t);
     }
   }
+  if (app.tab === "area") drawAreas(svg);
   if (s.vacuum) { const [vx, vy] = tf(s.vacuum.x, s.vacuum.y); svg.append(sv("circle", { cx: vx, cy: vy, r: 3, fill: "#f59e0b", stroke: "#fff", "stroke-width": "1" })); }
+}
+
+/* Area tab: dashed rectangles, drag to move, corner handle to resize, X to delete (map-image pixels) */
+function addArea() {
+  const img = app.ui.stage.querySelector("img"); if (!img || !img.naturalWidth) return toast("The map isn't loaded yet.");
+  const w = img.naturalWidth, hh = img.naturalHeight, off = app.areas.length * 8;
+  app.areas.push({ x0: w * .35 + off, y0: hh * .35 + off, x1: w * .6 + off, y1: hh * .55 + off });
+  drawOverlay(); updateStart();
+}
+function drawAreas(svg) {
+  const pt = e => { const m = svg.getScreenCTM().inverse(), p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(m); return [q.x, q.y]; };
+  const W = svg.viewBox.baseVal.width, H = svg.viewBox.baseVal.height, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const drag = (el, layout, fn) => el.addEventListener("pointerdown", e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); let [lx, ly] = pt(e);
+    const move = ev => { const [x, y] = pt(ev); fn(x - lx, y - ly); lx = x; ly = y; layout(); };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+  });
+  app.areas.forEach((a, i) => {
+    const g = sv("g"), r = sv("rect", { fill: "rgba(120,190,255,.22)", stroke: "#4aa8ff", "stroke-width": "1.2", "stroke-dasharray": "4 3", style: "cursor:move;touch-action:none" });
+    const grip = sv("circle", { r: 4.5, fill: "#fff", stroke: "#4aa8ff", "stroke-width": "1.2", style: "cursor:nwse-resize;touch-action:none" });
+    const x = sv("g", { style: "cursor:pointer" }); x.append(sv("circle", { r: 6, fill: "#111" }), sv("path", { d: "M-2.4 -2.4l4.8 4.8M2.4 -2.4l-4.8 4.8", stroke: "#fff", "stroke-width": "1.3", "stroke-linecap": "round" }));
+    g.append(r, grip, x); svg.append(g);
+    const layout = () => { r.setAttribute("x", a.x0); r.setAttribute("y", a.y0); r.setAttribute("width", a.x1 - a.x0); r.setAttribute("height", a.y1 - a.y0);
+      grip.setAttribute("cx", a.x1); grip.setAttribute("cy", a.y1); x.setAttribute("transform", `translate(${a.x1},${a.y0})`); };
+    layout();
+    drag(r, layout, (dx, dy) => { dx = clamp(dx, -a.x0, W - a.x1); dy = clamp(dy, -a.y0, H - a.y1); a.x0 += dx; a.x1 += dx; a.y0 += dy; a.y1 += dy; });
+    drag(grip, layout, (dx, dy) => { a.x1 = clamp(a.x1 + dx, a.x0 + 12, W); a.y1 = clamp(a.y1 + dy, a.y0 + 12, H); });
+    x.addEventListener("click", () => { app.areas.splice(i, 1); drawOverlay(); updateStart(); });
+  });
 }
 
 function chip(svg, r, name, cx, cy) {
@@ -462,7 +495,7 @@ async function pollState() {
   app.ui.n.area.textContent = k.clean_area ?? "–";
   app.ui.dockLabel.textContent = k.status === 6 || k.status === 9 ? "Charge complete" : "Return to dock";
   app.ui.dock.disabled = k.status === 6 || k.status === 9;
-  updateStart(); drawOverlay();
+  updateStart(); if (app.tab !== "area") drawOverlay();
 }
 
 function updateStart() {
@@ -473,7 +506,7 @@ function updateStart() {
   ui.startIcon.replaceChildren(icon(icPause));
   ui.startLabel.textContent = CLEANING(s) ? "Pause" : PAUSED(s) ? "Continue" : "Start cleaning";
   const needsPick = app.tab === "partition" && !CLEANING(s) && !PAUSED(s) && app.selected.size === 0;
-  ui.start.disabled = !app.state || needsPick || ((app.tab === "area" || app.tab === "point") && !CLEANING(s) && !PAUSED(s));
+  ui.start.disabled = !app.state || needsPick || (app.tab === "point" && !CLEANING(s) && !PAUSED(s)) || (app.tab === "area" && !CLEANING(s) && !PAUSED(s) && !app.areas.length);
 }
 
 async function runCommand(name, args) {
@@ -486,6 +519,7 @@ function primary() {
   if (PAUSED(s)) return runCommand("resume");
   if (app.tab === "partition") return runCommand("clean_rooms", { ids: [...app.selected] });
   if (app.tab === "whole") return runCommand("start");
+  if (app.tab === "area") return toast("Area cleaning isn't wired up yet: the vacuum's command format for zones is still needed.");
 }
 
 /* ============================== Mode sheet ============================== */

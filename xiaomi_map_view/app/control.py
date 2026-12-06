@@ -136,7 +136,9 @@ class Controller:
         ref = self.caps()["acts"].get(key)
         if ref is None:
             raise ControlError(f"This model has no '{key}' command.")
-        self._do("action", ref[0], ref[1], params or [])
+        result, via = self._do("action", ref[0], ref[1], params or [])
+        # Shown in the add-on log, to see exactly what was sent and what the vacuum answered.
+        print(f"[control] {self.entry['did']} {key} {ref} via {via}: {params} -> {result}", flush=True)
         self._cache = (0.0, None)
 
     def _sweep(self, mode, segments):

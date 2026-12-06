@@ -629,7 +629,7 @@ function updateStart() {
 
 async function runCommand(name, args) {
   const r = await api.post(`d/${app.did}/command`, { name, args });
-  if (!r.ok) toast(r.error || "That didn't work."); else setTimeout(pollState, 800);
+  if (!r.ok) toast(r.error || "That didn't work."); else { toast("Command sent"); setTimeout(pollState, 800); setTimeout(pollState, 3000); }
 }
 function primary() {
   const s = app.state && app.state.known.status;

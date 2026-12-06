@@ -1,5 +1,5 @@
 name: Xiaomi Vacuum Map
-version: "0.3.3"
+version: "0.3.4"
 slug: xiaomi_map_view
 description: Mi Home-style control panel for your Xiaomi vacuums, in the Home Assistant sidebar
 init: false

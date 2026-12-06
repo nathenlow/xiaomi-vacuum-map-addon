@@ -61,7 +61,7 @@
   .notice { position: absolute; left: 16px; right: 16px; top: 8px; background: var(--white); border-radius: 12px;
             padding: 10px 14px; font-size: 14px; color: var(--sub); box-shadow: 0 2px 10px rgba(0,0,0,.08); z-index: 5; }
   .sync { position: absolute; left: 12px; top: 8px; z-index: 7; background: var(--pillbg); border-radius: 999px; padding: 6px 12px 6px 10px;
-          font-size: 13px; color: var(--sub); display: flex; align-items: center; gap: 8px; box-shadow: 0 1px 6px rgba(0,0,0,.12); max-width: calc(100% - 24px); }
+          font-size: 14.5px; color: var(--sub); display: flex; align-items: center; gap: 8px; box-shadow: 0 1px 6px rgba(0,0,0,.12); max-width: calc(100% - 24px); }
   .sync.err { color: var(--red); cursor: pointer; }
   .sync .dotk { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); flex: none; }
   .sync.err .dotk { background: var(--red); }
@@ -497,12 +497,15 @@ function inverseTransformer(points) {   // map pixel -> vacuum coordinates
     return [p0.vacuum.x + s * ux + t * vx, p0.vacuum.y + s * uy + t * vy]; };
 }
 
+/* Overlay sizes scale with the map image: K for lines and markers, T for text (labels are deliberately big). */
+const OV = { K: 1, T: 1.9 };
 function drawOverlay() {
   const ui = app.ui, s = app.setup, img = ui.stage && ui.stage.querySelector("img");
   if (!img || !s || s.empty || !img.naturalWidth) return;
   let svg = ui.stage.querySelector("svg");
   if (!svg) { svg = sv("svg", { preserveAspectRatio: "xMidYMid meet" }); ui.stage.append(svg); }
   svg.setAttribute("viewBox", `0 0 ${img.naturalWidth} ${img.naturalHeight}`);
+  OV.K = img.naturalWidth / 480; OV.T = OV.K * 1.9;
   svg.replaceChildren();
   const tf = transformer(s.calibration_points);
   const state = app.state && app.state.known, active = state && CLEANING(state.status);
@@ -522,18 +525,19 @@ function drawOverlay() {
     const isCur = active && r.id === s.current_room;
     if (isCur && !app.mask) {
       const pts = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]].map(([x, y]) => tf(x, y).join(",")).join(" ");
-      svg.append(sv("polygon", { points: pts, fill: "rgba(245,158,11,.38)", stroke: "#f59e0b", "stroke-width": "1", "pointer-events": "none" }));
+      svg.append(sv("polygon", { points: pts, fill: "rgba(245,158,11,.38)", stroke: "#f59e0b", "stroke-width": 1.5 * OV.K, "pointer-events": "none" }));
     }
     if (app.tab === "partition") chip(svg, r, name, cx, cy); else {
-      const t = sv("text", { x: cx, y: cy, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": "6.2",
-                             "pointer-events": "none", "stroke-width": ".5", "paint-order": "stroke", style: "fill:var(--maptext);stroke:var(--maphalo)" });
+      const t = sv("text", { x: cx, y: cy, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 6.2 * OV.T,
+                             "pointer-events": "none", "stroke-width": 0.5 * OV.T, "paint-order": "stroke", style: "fill:var(--maptext);stroke:var(--maphalo)" });
       t.textContent = name; svg.append(t);
     }
   }
   if (s.charger && s.charger.x != null) { const [gx, gy] = tf(s.charger.x, s.charger.y);
-    svg.append(sv("rect", { x: gx - 3.5, y: gy - 3.5, width: 7, height: 7, rx: 2, fill: "#2b2d8c", stroke: "#fff", "stroke-width": ".8", "pointer-events": "none" })); }
+    const c = 6 * OV.K;
+    svg.append(sv("rect", { x: gx - c, y: gy - c, width: 2 * c, height: 2 * c, rx: c * .5, fill: "#2b2d8c", stroke: "#fff", "stroke-width": OV.K, "pointer-events": "none" })); }
   if (app.tab === "area") drawAreas(svg);
-  if (s.vacuum) { const [vx, vy] = tf(s.vacuum.x, s.vacuum.y); svg.append(sv("circle", { cx: vx, cy: vy, r: 3, fill: "#f59e0b", stroke: "#fff", "stroke-width": "1" })); }
+  if (s.vacuum) { const [vx, vy] = tf(s.vacuum.x, s.vacuum.y); svg.append(sv("circle", { cx: vx, cy: vy, r: 5.5 * OV.K, fill: "#f59e0b", stroke: "#fff", "stroke-width": 1.6 * OV.K })); }
 }
 
 /* Area tab: dashed rectangles, drag to move, corner handle to resize, X to delete (map-image pixels) */
@@ -553,15 +557,15 @@ function drawAreas(svg) {
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
   });
   app.areas.forEach((a, i) => {
-    const g = sv("g"), r = sv("rect", { fill: "rgba(120,190,255,.22)", stroke: "#4aa8ff", "stroke-width": "1.2", "stroke-dasharray": "4 3", style: "cursor:move;touch-action:none" });
-    const grip = sv("circle", { r: 4.5, fill: "#fff", stroke: "#4aa8ff", "stroke-width": "1.2", style: "cursor:nwse-resize;touch-action:none" });
-    const x = sv("g", { style: "cursor:pointer" }); x.append(sv("circle", { r: 6, fill: "#111" }), sv("path", { d: "M-2.4 -2.4l4.8 4.8M2.4 -2.4l-4.8 4.8", stroke: "#fff", "stroke-width": "1.3", "stroke-linecap": "round" }));
+    const g = sv("g"), r = sv("rect", { fill: "rgba(120,190,255,.22)", stroke: "#4aa8ff", "stroke-width": 2 * OV.K, "stroke-dasharray": `${7 * OV.K} ${5 * OV.K}`, style: "cursor:move;touch-action:none" });
+    const grip = sv("circle", { r: 8 * OV.K, fill: "#fff", stroke: "#4aa8ff", "stroke-width": 2 * OV.K, style: "cursor:nwse-resize;touch-action:none" });
+    const x = sv("g", { style: "cursor:pointer" }); x.append(sv("circle", { r: 10 * OV.K, fill: "#111" }), sv("path", { d: "M-4 -4l8 8M4 -4l-8 8", stroke: "#fff", "stroke-width": 2 * OV.K, "stroke-linecap": "round", transform: `scale(${OV.K})` }));
     g.append(r, grip, x); svg.append(g);
     const layout = () => { r.setAttribute("x", a.x0); r.setAttribute("y", a.y0); r.setAttribute("width", a.x1 - a.x0); r.setAttribute("height", a.y1 - a.y0);
       grip.setAttribute("cx", a.x1); grip.setAttribute("cy", a.y1); x.setAttribute("transform", `translate(${a.x1},${a.y0})`); };
     layout();
     drag(r, layout, (dx, dy) => { dx = clamp(dx, -a.x0, W - a.x1); dy = clamp(dy, -a.y0, H - a.y1); a.x0 += dx; a.x1 += dx; a.y0 += dy; a.y1 += dy; });
-    drag(grip, layout, (dx, dy) => { a.x1 = clamp(a.x1 + dx, a.x0 + 12, W); a.y1 = clamp(a.y1 + dy, a.y0 + 12, H); });
+    drag(grip, layout, (dx, dy) => { a.x1 = clamp(a.x1 + dx, a.x0 + 24 * OV.K, W); a.y1 = clamp(a.y1 + dy, a.y0 + 24 * OV.K, H); });
     x.addEventListener("click", () => { app.areas.splice(i, 1); drawOverlay(); updateStart(); });
   });
 }
@@ -583,16 +587,16 @@ function tint(svg, current) {
 }
 
 function chip(svg, r, name, cx, cy) {
-  const g = sv("g", { style: "cursor:pointer" });
+  const T = OV.T, g = sv("g", { style: "cursor:pointer" });
   const on = app.selected.has(r.id);
-  const t = sv("text", { x: 0, y: 0, "font-size": "6", "dominant-baseline": "middle", style: "fill:var(--maptext)" }); t.textContent = name;
+  const t = sv("text", { x: 0, y: 0, "font-size": 6 * T, "dominant-baseline": "middle", style: "fill:var(--maptext)" }); t.textContent = name;
   svg.append(g); g.append(t);
-  const w = t.getComputedTextLength() + 17, hgt = 11;
+  const w = t.getComputedTextLength() + 19 * T, hgt = 12 * T;
   g.setAttribute("transform", `translate(${cx - w / 2},${cy})`);
-  g.insertBefore(sv("rect", { x: 0, y: -hgt / 2, width: w, height: hgt, rx: hgt / 2, "stroke-width": ".4", style: "fill:var(--chip);stroke:var(--chip-line)" }), t);
-  g.append(sv("circle", { cx: 6.2, cy: 0, r: 3.6, style: on ? "fill:#4a8df0" : "fill:var(--chip-dot)" }));
-  if (on) g.append(sv("path", { d: "M4.4 0.1l1.4 1.5 2.5-3", fill: "none", stroke: "#fff", "stroke-width": "1", "stroke-linecap": "round", "stroke-linejoin": "round" }));
-  t.setAttribute("x", 12.2);
+  g.insertBefore(sv("rect", { x: 0, y: -hgt / 2, width: w, height: hgt, rx: hgt / 2, "stroke-width": .4 * T, style: "fill:var(--chip);stroke:var(--chip-line)" }), t);
+  g.append(sv("circle", { cx: 7 * T, cy: 0, r: 4 * T, style: on ? "fill:#4a8df0" : "fill:var(--chip-dot)" }));
+  if (on) g.append(sv("path", { d: "M-2.3 0.2l1.6 1.7 3.2-3.6", fill: "none", stroke: "#fff", "stroke-width": 1.1, "stroke-linecap": "round", "stroke-linejoin": "round", transform: `translate(${7 * T} 0) scale(${T})` }));
+  t.setAttribute("x", 13.5 * T);
   g.addEventListener("click", ev => { ev.stopPropagation(); app.selected.has(r.id) ? app.selected.delete(r.id) : app.selected.add(r.id); drawOverlay(); updateStart(); });
 }
 

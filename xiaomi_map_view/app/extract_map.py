@@ -59,7 +59,7 @@ COLORS = {
     COLOR_PATH: (255, 255, 255, 190),
     **{f"{COLOR_ROOM_PREFIX}{i}": c + (255,) for i, c in enumerate(_ROOM_PALETTE)},
 }
-UPSCALE = 3        # the raw map is tiny; smooth upscaling makes room edges and walls look clean
+UPSCALE = 5        # the raw map is tiny; smooth upscaling makes room edges and walls look clean
 PAD = 8            # transparent margin kept around the map, in raw pixels
 
 SIZES = {
@@ -428,6 +428,18 @@ def fetch_map(device, out, host, token, map_name=None):
                        "or the cloud has no map file yet.")
 
 
+def _smooth_upscale(image, factor):
+    """Blow the tiny raw map up without the usual blur: enlarge with hard pixels, round them off with a small blur in
+    premultiplied colour (so transparent edges don't darken), then sharpen the edges back up."""
+    big = image.resize((image.width * factor, image.height * factor), resample=Image.NEAREST).convert("RGBa")
+    big = big.filter(ImageFilter.GaussianBlur(radius=factor * 0.28)).convert("RGBA")
+    alpha = big.getchannel("A").point(lambda a: 0 if a < 110 else 255)
+    big.putalpha(alpha.filter(ImageFilter.GaussianBlur(radius=0.8)))
+    rgb = big.convert("RGB").filter(ImageFilter.UnsharpMask(radius=factor * 0.5, percent=110, threshold=2))
+    rgb.putalpha(big.getchannel("A"))
+    return rgb
+
+
 def tidy_image(image, mask, calibration):
     """Crop to the map's content and upscale smoothly. The room mask gets the same crop and scale, and the
     calibration points are moved to match, so everything still lines up."""
@@ -441,7 +453,7 @@ def tidy_image(image, mask, calibration):
         r, b = min(box[2] + PAD, image.width), min(box[3] + PAD, image.height)
     else:
         l, t, r, b = 0, 0, image.width, image.height
-    image = image.crop((l, t, r, b)).resize(((r - l) * UPSCALE, (b - t) * UPSCALE), resample=Image.BICUBIC)
+    image = _smooth_upscale(image.crop((l, t, r, b)), UPSCALE)
     if mask is not None:
         mask = mask.crop((l, t, r, b)).resize(image.size, resample=Image.NEAREST)
     if calibration:

@@ -3,17 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Vacuum</title>
 <style>
   :root {
     --bg: #f6f6f6; --white: #fff; --text: #111; --sub: #333; --gray: #8a8a8a; --pill: #ebebeb; --line: #ececec;
     --red: #cf0a1d; --red-ring: #f1cdd1; --navy: #2b2d8c; --navy-ring: #d9d9f2; --teal: #34c3b0; --blue: #2f9fd6;
     --check: #4a8df0; --orange: #f59e0b;
+    --accent: #3a3fb0; --frame: #dcdcdc; --switch-off: #c9c9c9; --muted: #9a9a9a; --note: #777; --field-line: #d9d9d9; --pillbg: rgba(255,255,255,.94);
+    --maptext: #111; --maphalo: rgba(255,255,255,.55); --chip: #fff; --chip-line: #cfcfcf; --chip-dot: #e3e3e3; --seg-off: #9a9a9a;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0a0a0b; --white: #151517; --text: #f1f1f1; --sub: #d0d0d0; --gray: #8e8e93; --pill: #2a2a2d; --line: #2a2a2d;
+    --red: #d8142a; --red-ring: #4a1a20; --navy: #3b3fb8; --navy-ring: #1d1e4d; --teal: #2fb8a6; --blue: #4ab0e6;
+    --accent: #8f93ff; --frame: #000; --switch-off: #4a4a4f; --muted: #8e8e93; --note: #9a9a9f; --field-line: #3a3a3e; --pillbg: rgba(30,30,33,.94);
+    --maptext: #f1f1f1; --maphalo: rgba(0,0,0,.6); --chip: #26262a; --chip-line: #3d3d42; --chip-dot: #4a4a50; --seg-off: #8e8e93;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   [hidden] { display: none !important; }
-  html, body { margin: 0; height: 100%; background: #dcdcdc; color: var(--text);
+  html, body { margin: 0; height: 100%; background: var(--frame); color: var(--text);
                font: 16px/1.35 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
   #root { max-width: 480px; margin: 0 auto; height: 100dvh; background: var(--bg); position: relative;
           display: flex; flex-direction: column; overflow: hidden; }
@@ -50,7 +60,7 @@
            padding: 30px; }
   .notice { position: absolute; left: 16px; right: 16px; top: 8px; background: var(--white); border-radius: 12px;
             padding: 10px 14px; font-size: 14px; color: var(--sub); box-shadow: 0 2px 10px rgba(0,0,0,.08); z-index: 5; }
-  .sync { position: absolute; left: 12px; top: 8px; z-index: 7; background: rgba(255,255,255,.94); border-radius: 999px; padding: 6px 12px 6px 10px;
+  .sync { position: absolute; left: 12px; top: 8px; z-index: 7; background: var(--pillbg); border-radius: 999px; padding: 6px 12px 6px 10px;
           font-size: 13px; color: var(--sub); display: flex; align-items: center; gap: 8px; box-shadow: 0 1px 6px rgba(0,0,0,.12); max-width: calc(100% - 24px); }
   .sync.err { color: var(--red); cursor: pointer; }
   .sync .dotk { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); flex: none; }
@@ -85,14 +95,14 @@
   .sheet h3 em { font-style: normal; font-size: 18px; font-weight: 400; margin-left: 14px; }
   .seg { background: var(--pill); border-radius: 999px; height: 62px; display: flex; align-items: center;
          justify-content: space-around; margin-bottom: 30px; padding: 0 6px; }
-  .seg button { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: #9a9a9a; }
+  .seg button { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: var(--seg-off); }
   .seg button svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .seg.suction button.on { background: var(--teal); color: #fff; }
   .seg.water button.on { background: #8ec9ee; color: #fff; }
   .row-toggle { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 26px; }
   .row-toggle b { font-size: 22px; font-weight: 700; display: block; }
-  .row-toggle small { color: #777; font-size: 16px; }
-  .switch { width: 66px; height: 40px; border-radius: 999px; background: #c9c9c9; position: relative; flex: none; transition: background .15s; }
+  .row-toggle small { color: var(--note); font-size: 16px; }
+  .switch { width: 66px; height: 40px; border-radius: 999px; background: var(--switch-off); position: relative; flex: none; transition: background .15s; }
   .switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 32px; height: 32px; border-radius: 50%;
                    background: #fff; transition: transform .15s; }
   .switch.on { background: var(--red); }
@@ -108,8 +118,8 @@
           border-bottom: 1px solid var(--line); background: var(--white); }
   .item .grow { flex: 1; min-width: 0; }
   .item .val { color: var(--gray); font-size: 16px; }
-  .item .chev { width: 18px; height: 18px; stroke: #9a9a9a; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-  .item.dim { color: #aaa; }
+  .item .chev { width: 18px; height: 18px; stroke: var(--muted); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .item.dim { color: var(--muted); }
   .item small { display: block; color: var(--gray); font-size: 14px; margin-top: 2px; }
   .item select, .item input[type=text] { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg); max-width: 55%; }
   .item input[type=range] { width: 100%; accent-color: var(--red); }
@@ -120,7 +130,7 @@
   .pill-btn.red { background: var(--red); color: #fff; }
   .form { padding: 8px 20px 24px; display: grid; gap: 14px; max-width: 420px; }
   .form label { display: grid; gap: 5px; font-size: 14px; color: var(--gray); }
-  .form input, .form select { padding: 11px 12px; border: 1px solid #d9d9d9; border-radius: 10px; background: var(--white); font-size: 17px; }
+  .form input, .form select { padding: 11px 12px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--white); color: var(--text); font-size: 17px; }
   .form img { max-width: 240px; border-radius: 8px; border: 1px solid var(--line); }
   .form .primary { background: var(--red); color: #fff; border-radius: 999px; height: 50px; font-weight: 700; font-size: 18px; }
   .hint { color: var(--gray); font-size: 14px; margin: 0; }
@@ -130,7 +140,7 @@
   .card-dev { display: flex; align-items: center; gap: 14px; padding: 16px 20px; width: 100%; text-align: left; background: var(--white);
               border-bottom: 1px solid var(--line); }
   .card-dev .dot { width: 46px; height: 46px; border-radius: 14px; background: var(--pill); display: grid; place-items: center; flex: none; }
-  .card-dev .dot svg { width: 28px; height: 28px; fill: none; stroke: var(--navy); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .card-dev .dot svg { width: 28px; height: 28px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   .card-dev b { display: block; font-size: 18px; }
   .card-dev small { color: var(--gray); font-size: 14px; }
 </style>
@@ -177,6 +187,14 @@ const api = {
   post: (p, b) => fetch("api/" + p, { method: "POST", headers: { "X-Map-View": "1", "Content-Type": "application/json" },
                                       body: JSON.stringify(b || {}) }).then(r => r.json()),
 };
+/* theme: "auto" follows the system (and so Home Assistant's dark mode inside the dashboard), or force light/dark */
+const themeMq = window.matchMedia("(prefers-color-scheme: dark)");
+const themePref = () => { try { return localStorage.getItem("theme") || "auto"; } catch (e) { return "auto"; } };
+function applyTheme() {
+  const t = themePref(), dark = t === "dark" || (t === "auto" && themeMq.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+themeMq.addEventListener("change", applyTheme); applyTheme();
 const $root = document.getElementById("root");
 let toastTimer = null;
 function toast(msg) {
@@ -334,9 +352,9 @@ async function viewMain() {
   ui.dustBtn = tool(ICON.dust, "Collect dust", () => runCommand("dust"));
   ui.mapBtn = tool(ICON.pin, "Map", () => refreshMap(true));
   ui.modeBtn = tool(ICON.mode, "Mode", openMode);
-  ui.addBtn = tool(ICON.add, "Add", addArea); ui.addBtn.hidden = true; ui.addBtn.querySelector("svg").style.stroke = "#3a3fb0";
-  ui.mapBtn.querySelector("svg").style.stroke = "#e9442f"; ui.modeBtn.querySelector("svg").style.stroke = "#3a3fb0";
-  ui.dustBtn.querySelector("svg").style.stroke = "#4a4f9a";
+  ui.addBtn = tool(ICON.add, "Add", addArea); ui.addBtn.hidden = true; ui.addBtn.querySelector("svg").style.stroke = "var(--accent)";
+  ui.mapBtn.querySelector("svg").style.stroke = "#e9442f"; ui.modeBtn.querySelector("svg").style.stroke = "var(--accent)";
+  ui.dustBtn.querySelector("svg").style.stroke = "var(--accent)";
   ui.dockLabel = h("span", {}, "Return to dock");
   ui.dock = h("button", { class: "big", onclick: () => runCommand("dock") }, h("span", { class: "disc navy" }, icon(ICON.dock)), ui.dockLabel);
   ui.startIcon = h("span", { class: "disc red" }, icon(ICON.power)); ui.startLabel = h("span", {}, "Start cleaning");
@@ -507,8 +525,8 @@ function drawOverlay() {
       svg.append(sv("polygon", { points: pts, fill: "rgba(245,158,11,.38)", stroke: "#f59e0b", "stroke-width": "1", "pointer-events": "none" }));
     }
     if (app.tab === "partition") chip(svg, r, name, cx, cy); else {
-      const t = sv("text", { x: cx, y: cy, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": "6.2", fill: "#111",
-                             "pointer-events": "none", stroke: "rgba(255,255,255,.55)", "stroke-width": ".5", "paint-order": "stroke" });
+      const t = sv("text", { x: cx, y: cy, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": "6.2",
+                             "pointer-events": "none", "stroke-width": ".5", "paint-order": "stroke", style: "fill:var(--maptext);stroke:var(--maphalo)" });
       t.textContent = name; svg.append(t);
     }
   }
@@ -567,12 +585,12 @@ function tint(svg, current) {
 function chip(svg, r, name, cx, cy) {
   const g = sv("g", { style: "cursor:pointer" });
   const on = app.selected.has(r.id);
-  const t = sv("text", { x: 0, y: 0, "font-size": "6", "dominant-baseline": "middle", fill: "#111" }); t.textContent = name;
+  const t = sv("text", { x: 0, y: 0, "font-size": "6", "dominant-baseline": "middle", style: "fill:var(--maptext)" }); t.textContent = name;
   svg.append(g); g.append(t);
   const w = t.getComputedTextLength() + 17, hgt = 11;
   g.setAttribute("transform", `translate(${cx - w / 2},${cy})`);
-  g.insertBefore(sv("rect", { x: 0, y: -hgt / 2, width: w, height: hgt, rx: hgt / 2, fill: "#fff", stroke: "#cfcfcf", "stroke-width": ".4" }), t);
-  g.append(sv("circle", { cx: 6.2, cy: 0, r: 3.6, fill: on ? "#4a8df0" : "#e3e3e3" }));
+  g.insertBefore(sv("rect", { x: 0, y: -hgt / 2, width: w, height: hgt, rx: hgt / 2, "stroke-width": ".4", style: "fill:var(--chip);stroke:var(--chip-line)" }), t);
+  g.append(sv("circle", { cx: 6.2, cy: 0, r: 3.6, style: on ? "fill:#4a8df0" : "fill:var(--chip-dot)" }));
   if (on) g.append(sv("path", { d: "M4.4 0.1l1.4 1.5 2.5-3", fill: "none", stroke: "#fff", "stroke-width": "1", "stroke-linecap": "round", "stroke-linejoin": "round" }));
   t.setAttribute("x", 12.2);
   g.addEventListener("click", ev => { ev.stopPropagation(); app.selected.has(r.id) ? app.selected.delete(r.id) : app.selected.add(r.id); drawOverlay(); updateStart(); });
@@ -692,6 +710,9 @@ function viewSettings(section) {
       h("button", { class: "item", onclick: async () => { const r = await api.post(`d/${did}/command`, { name: "find" }); toast(r.ok ? "The vacuum is beeping." : r.error); } },
         h("span", { class: "grow" }, "Positioning sweeping robot")),
       h("div", { class: "section" }, "General settings"),
+      (() => { const sel = h("select", { onchange: () => { try { localStorage.setItem("theme", sel.value); } catch (e) { /* ignore */ } applyTheme(); } },
+          [["auto", "Automatic"], ["light", "Light"], ["dark", "Dark"]].map(([v, t]) => h("option", { value: v, selected: v === themePref() }, t)));
+        return h("div", { class: "item" }, h("span", { class: "grow" }, "Theme"), sel); })(),
       nav("Device name and network", base + "/device", dev.nickname || dev.name));
     return;
   }

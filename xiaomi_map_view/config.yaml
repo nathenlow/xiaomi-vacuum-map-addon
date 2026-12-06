@@ -1,7 +1,8 @@
 name: Xiaomi Vacuum Map
-version: "0.1.0"
+version: "0.1.1"
 slug: xiaomi_map_view
 description: Live map of a Xiaomi-cloud vacuum with room selection, in the Home Assistant sidebar
+init: false
 arch:
   - aarch64
   - amd64
